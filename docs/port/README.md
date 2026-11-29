@@ -450,6 +450,41 @@ Missing on purpose until their native versions exist, so the GPU picture is brig
 sharper than the reference's: depth tint, glare, the intro's fade, any blur.
 Speed is unchanged (about half real time): see the profile above, not addressed yet.
 
+### The Direct3D 9 back end (Windows, `BT3_GPU_API=d3d9` or F1 > Video > Renderer)
+
+`port/src/gs/gs_d3d9.c` replays the same draw list as the SDL GPU and OpenGL back ends, for graphics cards
+without a working Vulkan or OpenGL 3.3 (tested: GeForce GT 610). Its pictures were compared against the OpenGL
+back end's frame by frame (`BT3_SHOT` / `BT3_SHOT_DIR`): a long attract loop and the demo battle on every disc
+stage differ from OpenGL in fewer than 0.1% of the pixels (2026-11-29).
+
+- Shaders: the three vertex programs and gs.frag as `vs_3_0` / `ps_3_0` HLSL. The build carries them compiled
+  (`port/src/gs/gs_d3d9_shaders.h`), so players need no d3dcompiler DLL; a shader whose source no longer matches
+  its built-in copy is compiled at start with d3dcompiler_47.dll. Vu0Uniform is c0..c19 (c19: the glow work
+  buffers' scale), c20 the D3D9 half-pixel offset. The pixel shader divides the GS's s, t by q per pixel (2D
+  primitives), takes 2D sprites' texture coordinate at the GS pixel (gs.frag's misc.w rules), FBA, the
+  texture-pack alpha rules and TEST.DATE from a copy of the alpha bytes.
+- Near plane: D3D9 clips at z = 0 and z = w, the others clamp depth. A vertex in front of the camera has its
+  depth clamped into [0, w] (no clipping); a VU draw with a vertex at or behind the camera's plane (found on the
+  processor from the w row of its screen matrix) is drawn with the `DEPTH_CLAMP` variant: z = w / 2 keeps
+  everything in front of the camera and the pixel shader writes the depth (the ground under a low camera).
+  Pre-transformed 2D vertices have their depth clamped to [0, 1]: the game's font glyphs come with z far above 1.
+- Depth fog / the glare's input (native 3, source 0) reads the real depth from an `INTZ` depth texture (without
+  INTZ: the 8 bits kept in the auxiliary target's G).
+- Native passes: 1 (outline.frag), 3 (dclut.frag), 4 / 5 (copies of the alpha bytes, only the part the following
+  passes read: aux_region, GsDraw_DateRegion), 100 / 101 (movies: a default-pool surface StretchRect accepts).
+  Not yet: 6 (a script mod's look; the shared layer adds it for the SDL GPU back end only) and gswb.frag
+  (key bit 25, only with `BT3_GLOW_NATIVE=0` at 2x and above).
+- The second render target (the alpha bytes) is left out after a target's last reader of the frame. Flat shadows
+  use the stencil (key bit 24). 2D draws take their topology from the pipeline key (bits 13-14), as the OpenGL
+  back end does (the rain of stage 0xF is lines).
+- Textures: the back end's own cap is four times the shared decode cache's (`MAX_TEX`), which sweeps only once
+  full: a lower cap ran out first and every new texture then came out white.
+- The window: a back buffer the size of the largest display, presented with a source rectangle (resizing and
+  F11 need no reset); F1's settings window through ImGui's DX9 backend; V-sync from the settings (a device reset).
+  A lost device is reset when it can be (a failed Reset is retried). The default internal resolution is 1x
+  (`BT3_SCALE` or the saved setting for more); the game thread owns the device (no render thread).
+- GT 610, a fight: 2.9 ms of the frame at 1x, 8.6 ms at 2x (vsync on).
+
 ## Renderer fixes after the user looked at the window (2026-10-06)
 
 - SMEARS TRAILING BEHIND CAMERA PANS ("a trail of textures"), stage picture stuck on the
